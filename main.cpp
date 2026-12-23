@@ -3,6 +3,7 @@
 #include <string>
 #include "Models.h"
 #include "UI.h"
+#include "Storage.h"
 
 enum class Tab { Warehouse, Supply, Sales, Reports };
 
