@@ -11,8 +11,8 @@ Warehouse::~Warehouse() {
     saveAll();
 }
 
-void Warehouse::saveAll() const {
-    DataStorage::save(*this);
+bool Warehouse::saveAll() const {
+    return DataStorage::save(*this);
 }
 
 void Warehouse::loadAll() {
@@ -24,7 +24,6 @@ void Warehouse::loadAll() {
     }
 }
 
-std::vector<Flower>& Warehouse::getProducts() { return products; }
 const std::vector<Flower>& Warehouse::getProducts() const { return products; }
 const std::vector<SaleRecord>& Warehouse::getSalesHistory() const { return salesHistory; }
 const std::vector<SupplyRecord>& Warehouse::getSupplyHistory() const { return supplyHistory; }
@@ -44,20 +43,21 @@ const Flower* Warehouse::findProductById(int id) const {
 }
 
 void Warehouse::addFlower(const std::string& name, double buyPrice, double sellPrice, int qty, int hours) {
-    for (auto& p : products) {
-        if (p.getName() == name && p.getUrgencyLevel() < 2 &&
-            std::abs(p.getBasePrice() - sellPrice) < 0.01 &&
-            std::abs(p.getPurchasePrice() - buyPrice) < 0.01) {
-            p.changeQuantity(qty);
-            return;
-        }
-    }
-    products.emplace_back(nextProductId++, name, buyPrice, sellPrice, qty, hours);
+    if (qty <= 0 || name.empty()) return;
+
+    products.emplace_back(
+        nextProductId++,
+        name,
+        buyPrice,
+        sellPrice,
+        qty,
+        hours
+    );
 }
 
 void Warehouse::registerSupply(const std::string& supplier, const std::string& flowerName,
     int qty, double buyPrice, double sellPrice, int hours) {
-    if (qty <= 0 || flowerName.empty()) return;
+    if (qty <= 0 || flowerName.empty() || buyPrice < 0 || sellPrice < 0 || hours < 0) return;
     addFlower(flowerName, buyPrice, sellPrice, qty, hours);
     supplyHistory.push_back({
         supplier.empty() ? "Без названия" : supplier,
@@ -69,15 +69,50 @@ void Warehouse::registerSupply(const std::string& supplier, const std::string& f
     saveAll();
 }
 
-void Warehouse::registerSale(const std::string& customer, const std::vector<std::pair<int, int>>& cart) {
-    if (cart.empty()) return;
-    std::string clientName = customer.empty() ? "Розничный покупатель" : customer;
+bool Warehouse::registerSale(const std::string& customer, const std::vector<std::pair<int, int>>& cart){
+    if (cart.empty()) return false;
+
+    // Суммируем количество по каждому товару.
+    std::map<int, int> requested;
+
+    for (const auto& [productId, qty] : cart) {
+        if (qty <= 0) return false;
+
+        requested[productId] += qty;
+    }
+
+    //проверяем все позиции.
+    for (const auto& [productId, qty] : requested) {
+        const Flower* p = findProductById(productId);
+
+        if (!p || p->getUrgencyLevel() == 2 ||
+            qty > p->getQuantity()) {
+            return false;
+        }
+    }
+
+    std::string clientName = customer.empty()
+        ? "Розничный покупатель"
+        : customer;
+
+    size_t oldHistorySize = salesHistory.size();
+    int oldNextSaleId = nextSaleId;
+
+    // Только после успешной проверки списываем товары.
+    for (const auto& [productId, qty] : requested) {
+        Flower* p = findProductById(productId);
+        p->changeQuantity(-qty);
+    }
+
+    // Записываем историю продаж.
     for (const auto& [productId, qty] : cart) {
         const Flower* p = findProductById(productId);
-        if (!p) continue;
+
         double sellP = p->getActualPrice();
         double buyP = p->getPurchasePrice();
+
         salesHistory.push_back({
+            "Продажа",
             nextSaleId++,
             clientName,
             p->getName(),
@@ -88,15 +123,60 @@ void Warehouse::registerSale(const std::string& customer, const std::vector<std:
             buyP * qty
             });
     }
-    saveAll();
+
+    if (!saveAll()) {
+        // Возвращаем товары на склад.
+        for (const auto& [productId, qty] : requested) {
+            Flower* p = findProductById(productId);
+            if (p) {
+                p->changeQuantity(qty);
+            }
+        }
+
+        // Отменяем добавленные записи.
+        salesHistory.resize(oldHistorySize);
+        nextSaleId = oldNextSaleId;
+
+        return false;
+    }
+
+    return true;
 }
 
 void Warehouse::writeOffExpired() {
-    products.erase(
-        std::remove_if(products.begin(), products.end(),
-            [](const Flower& p) { return p.getUrgencyLevel() == 2 || p.getQuantity() == 0; }),
-        products.end()
-    );
+    auto it = products.begin();
+
+    while (it != products.end()) {
+        if (it->getUrgencyLevel() == 2) {
+
+            int quantity = it->getQuantity();
+            double buyPrice = it->getPurchasePrice();
+
+            // Записываем списание в историю.
+            salesHistory.push_back({
+                "Списание",
+                nextSaleId++,
+                "Склад",
+                it->getName(),
+                quantity,
+                0.0,
+                buyPrice,
+                0.0,
+                buyPrice * quantity
+                });
+
+            // Удаляем просроченную партию.
+            it = products.erase(it);
+        }
+        else if (it->getQuantity() == 0) {
+            // Партии с нулевым остатком удаляем без записи списания.
+            it = products.erase(it);
+        }
+        else {
+            ++it;
+        }
+    }
+
     saveAll();
 }
 
