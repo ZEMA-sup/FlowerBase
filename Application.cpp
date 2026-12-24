@@ -6,12 +6,11 @@ Application::Application()
 {
     window.setFramerateLimit(60);
 
-    // 1. Сначала загружаем шрифт напрямую в член класса
     if (!font.openFromFile("arial.ttf")) {
         throw std::runtime_error("Не удалось загрузить arial.ttf! Положите его в папку с проектом.");
     }
 
-    // 2. Только после успешной загрузки шрифта создаём все виджеты
+
     tabWarehouse.emplace(font, "1. Склад", sf::Vector2f{ 20.f, 15.f }, sf::Vector2f{ 255.f, 45.f });
     tabSupply.emplace(font, "2. Поставка", sf::Vector2f{ 290.f, 15.f }, sf::Vector2f{ 255.f, 45.f });
     tabSales.emplace(font, "3. Продажа", sf::Vector2f{ 560.f, 15.f }, sf::Vector2f{ 255.f, 45.f });
@@ -155,15 +154,27 @@ void Application::handleSalesClick(sf::Vector2f mPos) {
         else {
             try {
                 int reqQty = std::stoi(inputSaleQty->value);
+
+                int alreadyInCart = 0;
+
+                for (const auto& item : currentCart) {
+                    if (item.first == selectedProductId) {
+                        alreadyInCart += item.second;
+                    }
+                }
+
+                int availableQty = sel->getQuantity() - alreadyInCart;
+
                 if (reqQty <= 0) {
                     saleErrorMsg = "Количество должно быть больше 0!";
                 }
-                else if (reqQty > sel->getQuantity()) {
-                    saleErrorMsg = "Недостаточно на складе (доступно " + std::to_string(sel->getQuantity()) + " шт.)!";
+                else if (reqQty > availableQty) {
+                    saleErrorMsg = "Недостаточно на складе! Доступно для заказа: " +
+                        std::to_string(std::max(0, availableQty)) + " шт.";
                 }
                 else {
-                    sel->changeQuantity(-reqQty);
                     bool found = false;
+
                     for (auto& c : currentCart) {
                         if (c.first == selectedProductId) {
                             c.second += reqQty;
@@ -171,9 +182,14 @@ void Application::handleSalesClick(sf::Vector2f mPos) {
                             break;
                         }
                     }
-                    if (!found) currentCart.push_back({ selectedProductId, reqQty });
+
+                    if (!found) {
+                        currentCart.push_back({ selectedProductId, reqQty });
+                    }
+
                     inputSaleQty->clear();
                     saleErrorMsg.clear();
+                
                 }
             }
             catch (...) {
@@ -184,19 +200,25 @@ void Application::handleSalesClick(sf::Vector2f mPos) {
 
     for (size_t i = 0; i < currentCart.size(); ++i) {
         sf::FloatRect delBtnBounds({ 1035.f, 292.f + i * 36.f }, { 32.f, 28.f });
+
         if (delBtnBounds.contains(mPos)) {
-            Flower* p = warehouse.findProductById(currentCart[i].first);
-            if (p) p->changeQuantity(currentCart[i].second);
             currentCart.erase(currentCart.begin() + i);
             break;
         }
     }
 
-    if (btnConfirmSale->isClicked(mPos) && !currentCart.empty()) {
-        warehouse.registerSale(inputCustomer->value, currentCart);
-        currentCart.clear();
-        inputCustomer->clear();
-        saleErrorMsg.clear();
+    if (btnConfirmSale->isClicked(mPos)) {
+        if (currentCart.empty()) {
+            saleErrorMsg = "Корзина пуста! Добавьте товары перед оформлением.";
+        }
+        else if (warehouse.registerSale(inputCustomer->value, currentCart)) {
+            currentCart.clear();
+            inputCustomer->clear();
+            saleErrorMsg.clear();
+        }
+        else {
+            saleErrorMsg = "Не удалось оформить продажу! Проверьте остатки и сроки годности.";
+        }
     }
 }
 
@@ -415,9 +437,13 @@ void Application::renderReportsTab() {
     window.draw(leftTitle);
     const auto& sales = warehouse.getSalesHistory();
     for (size_t i = 0; i < sales.size(); ++i) {
-        std::string row = "#" + std::to_string(sales[i].saleId) + " [" + sales[i].customer + "] " +
-            sales[i].productName + " — " + std::to_string(sales[i].quantity) + " шт. = " +
+        std::string row = "#" + std::to_string(sales[i].saleId) +
+            " [" + sales[i].operationType + "] " +
+            "[" + sales[i].customer + "] " +
+            sales[i].productName + " — " +
+            std::to_string(sales[i].quantity) + " шт. = " +
             std::to_string(static_cast<int>(sales[i].totalBatchRevenue)) + " руб.";
+
         sf::Text rowTxt(font, toSfString(row), 14);
         rowTxt.setFillColor(sf::Color(40, 40, 40));
         rowTxt.setPosition({ 45.f, 260.f + i * 26.f });
