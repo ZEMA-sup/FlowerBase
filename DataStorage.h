@@ -9,6 +9,6 @@ private:
     static std::string sanitize(std::string str);
 
 public:
-    static void save(const Warehouse& wh);
+    static bool save(const Warehouse& wh);
     static bool load(Warehouse& wh);
 };
