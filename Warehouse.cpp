@@ -199,6 +199,8 @@ double Warehouse::getNetProfit() const {
 std::map<std::string, std::pair<int, double>> Warehouse::getSalesByFlowerType() const {
     std::map<std::string, std::pair<int, double>> summary;
     for (const auto& s : salesHistory) {
+        if (s.operationType != "Продажа") continue;
+
         summary[s.productName].first += s.quantity;
         summary[s.productName].second += s.totalBatchRevenue;
     }
