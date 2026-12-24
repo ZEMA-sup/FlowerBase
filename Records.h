@@ -3,6 +3,7 @@
 
 // Запись о продаже партии цветов
 struct SaleRecord {
+    std::string operationType;
     int saleId;
     std::string customer;
     std::string productName;
